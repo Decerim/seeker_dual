@@ -1854,7 +1854,42 @@ RegisterCommand('prmove', function()
     beginPlateReaderPositionAdjust()
 end, false)
 
+--- Who the numpad belongs to: 'radar', or 'lights' for the emergency lighting script, which uses
+--- the same keys. In 'lights' the lock keys below do nothing. The remote and the auto lock work
+--- in both. Remembered per player.
+local KVP_NUMPAD = 'seeker_dual_numpad'
+local numpadToggle = Config.keybindNumpadToggle ~= nil and Config.keybindNumpadToggle ~= ''
+local numpadMode = 'radar'
+if numpadToggle then
+    local saved = GetResourceKvpString(KVP_NUMPAD) or Config.numpadDefault
+    if saved == 'lights' then numpadMode = 'lights' end
+end
+
+--- For a lighting script to hold its own keys while the radar has the numpad.
+local function announceNumpadMode()
+    LocalPlayer.state:set('seekerNumpad', numpadMode, false)
+    TriggerEvent('seeker_dual:numpadMode', numpadMode)
+end
+announceNumpadMode()
+
+exports('GetNumpadMode', function() return numpadMode end)
+
+if numpadToggle then
+    RegisterCommand('seeker_dual_numpad', function()
+        if not Player:CanControlRadar() then return end
+        numpadMode = numpadMode == 'radar' and 'lights' or 'radar'
+        SetResourceKvp(KVP_NUMPAD, numpadMode)
+        announceNumpadMode()
+        lib.notify({
+            id = 'seeker_numpad', type = 'info', title = 'Numpad',
+            description = numpadMode == 'radar' and 'Radar Controls' or 'Lighting Controls',
+        })
+    end, false)
+    RegisterKeyMapping('seeker_dual_numpad', 'Switch Numpad: Radar or Lights', 'keyboard', Config.keybindNumpadToggle)
+end
+
 RegisterCommand('seeker_dual_lock_front', function()
+    if numpadMode ~= 'radar' then return end
     if Player:CanControlRadar() and Radar.power and Radar.frontXmit and Radar.frontMode > 0 then
         if Radar.frontLocked then
             clearFrontAntennaLock()
@@ -1869,6 +1904,7 @@ if Config.keybindLockFront and Config.keybindLockFront ~= '' then
 end
 
 RegisterCommand('seeker_dual_lock_rear', function()
+    if numpadMode ~= 'radar' then return end
     if Player:CanControlRadar() and Radar.power and Radar.rearXmit and Radar.rearMode > 0 then
         if Radar.rearLocked then
             clearRearAntennaLock()
@@ -1883,6 +1919,7 @@ if Config.keybindLockRear and Config.keybindLockRear ~= '' then
 end
 
 RegisterCommand('seeker_dual_plate_lock_front', function()
+    if numpadMode ~= 'radar' then return end
     if Player:CanControlRadar() and Radar.power and Radar.frontXmit and Radar.frontMode > 0 then
         if Radar.frontPlateLocked then
             clearFrontPlateLock()
@@ -1894,6 +1931,7 @@ RegisterCommand('seeker_dual_plate_lock_front', function()
 end, false)
 
 RegisterCommand('seeker_dual_plate_lock_rear', function()
+    if numpadMode ~= 'radar' then return end
     if Player:CanControlRadar() and Radar.power and Radar.rearXmit and Radar.rearMode > 0 then
         if Radar.rearPlateLocked then
             clearRearPlateLock()
@@ -2346,12 +2384,15 @@ CreateThread(function()
     end
 end)
 
---- One message above the minimap. It goes in as a text entry of its own because a text component
---- is cut off after 99 characters, which would lose the flags at the end.
-local function alprFeed(entry, lines)
-    AddTextEntry(entry, table.concat(lines, '\n'))
-    BeginTextCommandThefeedPost(entry)
-    EndTextCommandThefeedPostTicker(false, true)
+--- One message above the minimap for each plate: a new return takes the place of the last one, so
+--- a lock does not pile up on what the scanner just showed. It goes in as a text entry of its own
+--- because a text component is cut off after 99 characters, which would lose the flags at the end.
+local alprFeedIds = {}   -- [plate] = the message on screen, or the last one there was
+local function alprFeed(plate, lines)
+    if alprFeedIds[plate] then ThefeedRemoveItem(alprFeedIds[plate]) end
+    AddTextEntry('SEEKER_ALPR', table.concat(lines, '\n'))
+    BeginTextCommandThefeedPost('SEEKER_ALPR')
+    alprFeedIds[plate] = EndTextCommandThefeedPostTicker(false, true)
 end
 
 --- Text from a CAD, without the marks the game reads as colours.
@@ -2383,7 +2424,7 @@ RegisterNetEvent('seeker_dual:alprResult', function(result)
         -- Whoever locked a plate by hand is waiting for an answer.
         if result.manual then
             lib.notify({
-                type = result.retry and 'error' or 'info', title = 'ALPR - ' .. (result.plate or '?'),
+                id = 'seeker_alpr_' .. (result.plate or ''), type = result.retry and 'error' or 'info', title = 'ALPR - ' .. (result.plate or '?'),
                 description = result.retry and (result.why or 'The plate could not be run.') or 'No record on file.',
             })
         end
@@ -2418,35 +2459,31 @@ RegisterNetEvent('seeker_dual:alprResult', function(result)
         return (s == 'valid' or s == 'active' or val == true) and ('~g~' .. (status or 'Valid') .. '~s~') or ('~r~' .. (status or 'Unknown') .. '~s~')
     end
 
-    -- Notif 1: direction + plate + vehicle
+    -- Direction + plate + vehicle, then owner + reg/ins + flags
     local dir = result.direction and ('~c~' .. result.direction .. '~s~') or nil
-    local notif1 = { dir and (header .. '  ' .. dir) or header }
-    if #parts > 0 then notif1[#notif1+1] = plain(table.concat(parts, ' ')) end
-    alprFeed('SEEKER_ALPR_VEHICLE', notif1)
-
-    -- Notif 2: owner + reg/ins + flags
-    local notif2 = {}
+    local lines = { dir and (header .. '  ' .. dir) or header }
+    if #parts > 0 then lines[#lines+1] = plain(table.concat(parts, ' ')) end
     if result.owner and result.owner ~= '' then
         local owner = plain(result.owner) .. (result.business and ' ~c~(Business)~s~' or '')
-        notif2[#notif2+1] = '~y~Owner:~s~ ' .. owner
+        lines[#lines+1] = '~y~Owner:~s~ ' .. owner
     end
     if result.unregistered then
-        notif2[#notif2+1] = 'No record on file'
+        lines[#lines+1] = 'No record on file'
     else
-        notif2[#notif2+1] = 'Reg: ' .. statusColor(result.registration, regStatus)
-        notif2[#notif2+1] = 'Ins: ' .. statusColor(result.insurance, result.insuranceStatus or (insValid and 'Valid' or 'Invalid'))
+        lines[#lines+1] = 'Reg: ' .. statusColor(result.registration, regStatus)
+        lines[#lines+1] = 'Ins: ' .. statusColor(result.insurance, result.insuranceStatus or (insValid and 'Valid' or 'Invalid'))
     end
-    if result.stolen    then notif2[#notif2+1] = '~r~⚠ STOLEN VEHICLE~s~'       end
-    if result.impounded then notif2[#notif2+1] = '~r~⚠ IMPOUNDED VEHICLE~s~'    end
-    if not regValid     then notif2[#notif2+1] = '~r~⚠ ' .. (result.registrationFlag or 'Expired Registration'):upper() .. '~s~' end
-    if not insValid     then notif2[#notif2+1] = '~r~⚠ NO INSURANCE~s~'         end
+    if result.stolen    then lines[#lines+1] = '~r~⚠ STOLEN VEHICLE~s~'       end
+    if result.impounded then lines[#lines+1] = '~r~⚠ IMPOUNDED VEHICLE~s~'    end
+    if not regValid     then lines[#lines+1] = '~r~⚠ ' .. (result.registrationFlag or 'Expired Registration'):upper() .. '~s~' end
+    if not insValid     then lines[#lines+1] = '~r~⚠ NO INSURANCE~s~'         end
     for _, flag in ipairs(extraFlags) do
-        notif2[#notif2+1] = '~r~⚠ ' .. plain(flag):upper() .. '~s~'
+        lines[#lines+1] = '~r~⚠ ' .. plain(flag):upper() .. '~s~'
     end
     for _, note in ipairs(type(result.notes) == 'table' and result.notes or {}) do
-        notif2[#notif2+1] = '~o~' .. plain(note) .. '~s~'
+        lines[#lines+1] = '~o~' .. plain(note) .. '~s~'
     end
-    alprFeed('SEEKER_ALPR_RECORD', notif2)
+    alprFeed(result.plate or '?', lines)
 
     -- A clean plate is no hit: no tone, and it stays out of the log.
     if not flagged then return end

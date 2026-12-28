@@ -16,6 +16,8 @@ under the same licence (CC BY-NC-SA 4.0). Changed here:
 - Plates run through [raven_mdt](https://github.com/Decerim/raven_mdt).
 - Emergency vehicles are left out of the automatic plate scans, unless they are stolen.
 - A plate locked by hand is always answered, also when nothing is wrong or it is not on file.
+- An ALPR return is one message instead of two, and replaces the last one for that plate.
+- A key switches the numpad between the radar and a lighting script.
 - Long ALPR messages are no longer cut off after 99 characters.
 
 ---
@@ -41,7 +43,23 @@ ensure seeker_dual
 | `F5` | Open / close the remote |
 | `NUMPAD 8` / `NUMPAD 2` | Lock front / rear speed |
 | `NUMPAD 7` / `NUMPAD 1` | Lock front / rear plate |
+| `NUMPAD /` | Switch the numpad between the radar and the lights |
 | *(unbound)* | Power — set one with `Config.keybindPower` |
+
+### Sharing the numpad with a lighting script
+
+`NUMPAD /` (`Config.keybindNumpadToggle`) switches the numpad between **Radar Controls** and
+**Lighting Controls** and says which it is. On lights, the four lock keys do nothing; the remote
+still works. The choice is remembered per player.
+
+The radar can only hold back its own keys. For a lighting script to hold back its keys while the
+radar has the numpad, it has to ask, on the client:
+
+```lua
+exports.seeker_dual:GetNumpadMode()       -- 'radar' or 'lights'
+LocalPlayer.state.seekerNumpad            -- the same
+AddEventHandler('seeker_dual:numpadMode', function(mode) end) -- when it changes
+```
 
 ## Commands
 
@@ -249,8 +267,8 @@ Reads the plates of cars around you and runs them through your CAD automatically
 plate lock. **Only flagged vehicles raise an alert**; clean plates stay silent
 unless you lock them by hand.
 
-Two GTA notifications per hit (plate, vehicle and direction, then owner, statuses and flags),
-plus an audio cue. ALPR only runs while the plate reader is on (`/togglepr`).
+One GTA notification per hit (plate, direction, vehicle, owner, statuses and flags), plus an
+audio cue. A new return for the same plate replaces the one on screen. ALPR only runs while the plate reader is on (`/togglepr`).
 
 ### Alerts
 
