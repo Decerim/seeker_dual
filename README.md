@@ -17,7 +17,7 @@ under the same licence (CC BY-NC-SA 4.0). Changed here:
 - Emergency vehicles are left out of the automatic plate scans, unless they are stolen.
 - A plate locked by hand is always answered, also when nothing is wrong or it is not on file.
 - An ALPR return is one message instead of two, and replaces the last one for that plate.
-- A key switches the numpad between the radar and a lighting script.
+- The lock keys are `7`, `8`, `9` and `0`, and a key hands them to the inventory's hotbar and back.
 - The plate reader shows the plates from The Chop Shop (`plate_mod_01` to `plate_mod_07`).
 - Long ALPR messages are no longer cut off after 99 characters.
 
@@ -42,25 +42,23 @@ ensure seeker_dual
 | Key | Action |
 |-----|--------|
 | `F5` | Open / close the remote |
-| `NUMPAD 8` / `NUMPAD 2` | Lock front / rear speed |
-| `NUMPAD 7` / `NUMPAD 1` | Lock front / rear plate |
-| `NUMPAD /` | Switch the numpad between the radar and the lights |
+| `7` / `8` | Lock front / rear speed |
+| `9` / `0` | Lock front / rear plate |
+| `NUMPAD /` | Switch the number keys between the radar and the hotbar |
 | *(unbound)* | Power — set one with `Config.keybindPower` |
 
-### Sharing the numpad with a lighting script
+### Sharing the number keys with the hotbar
 
-`NUMPAD /` (`Config.keybindNumpadToggle`) switches the numpad between **Radar Controls** and
-**Lighting Controls** and says which it is. On lights, the four lock keys do nothing; the remote
-still works. The choice is remembered per player.
+[This ox_inventory fork](https://github.com/Decerim/ox_inventory) moves the hotbar to `6`–`0` in police
+cars with a lighting script. While the radar is on it has those keys, and the hotbar does nothing.
+`NUMPAD /` (`Config.keybindKeysToggle`) switches to the **Hotbar** and back to **Radar Controls**.
 
-The radar can only hold back its own keys. For a lighting script to hold back its keys while the
-radar has the numpad, it has to ask, on the client:
+- The choice stays with the car, for both front seats, until the car is deleted or garaged.
+- Powering the radar on always gives the keys back to the radar.
+- With the radar off, the hotbar has the keys.
 
-```lua
-exports.seeker_dual:GetNumpadMode()       -- 'radar' or 'lights'
-LocalPlayer.state.seekerNumpad            -- the same
-AddEventHandler('seeker_dual:numpadMode', function(mode) end) -- when it changes
-```
+Another resource can check it on the client: `LocalPlayer.state.seekerHasKeys` is true while the
+radar has the keys.
 
 ## Commands
 
