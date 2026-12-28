@@ -381,6 +381,12 @@ body.dui-mode .radar-container {
     max-width: 100%;
 }
 
+/* Plates with words at the top and the bottom. */
+.plate-text.plate-text-middle {
+    top: 27%;
+    bottom: 18%;
+}
+
 /* Measured for fit — flex parents lie about scrollWidth/scrollHeight (full box, not glyphs) */
 /* Do NOT set max-width here — it caps offsetWidth and breaks JS fit (text draws huge but measures "small") */
 /* A CAD plate design places the number itself (SetPlateDesigns). */

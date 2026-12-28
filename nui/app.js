@@ -373,19 +373,37 @@ function setOverlay(id, active) {
     }
 }
 
+/* One entry for each plate style of the game, with its artwork in images/plates/<style>.png:
+   the colour of the number, and `middle` when the art has words along the bottom too, so the
+   number sits between them. 6-12 are plate_mod_01 to plate_mod_07. */
+const PLATE_STYLES = [
+    { color: '#111111' },                 // 0  plate01
+    { color: '#ffd34a' },                 // 1  yellow on black
+    { color: '#d3b247' },                 // 2  yellow on blue
+    { color: '#111111' },                 // 3
+    { color: '#111111' },                 // 4  SA EXEMPT
+    { color: '#111111' },                 // 5  North Yankton
+    { color: '#fefefe' },                 // 6  plate_mod_01 eCola
+    { color: '#011866', middle: true },   // 7  plate_mod_02 Las Venturas
+    { color: '#0d147e', middle: true },   // 8  plate_mod_03 Liberty City
+    { color: '#000000', middle: true },   // 9  plate_mod_04 LS Car Meet
+    { color: '#fed40e', middle: true },   // 10 plate_mod_05 LS Panic
+    { color: '#f4bb2e', middle: true },   // 11 plate_mod_06 LS Pounders
+    { color: '#fefefe' },                 // 12 plate_mod_07 Sprunk
+];
+
+/* A style this list does not know, such as an add-on plate, is drawn as the standard one. */
 function clampPlateStyle(style) {
-    let s = Number(style);
-    if (Number.isNaN(s)) s = 0;
-    if (s < 0) s = 0;
-    if (s > 5) s = s % 6;
-    return s;
+    const s = Number(style);
+    return Number.isInteger(s) && s >= 0 && s < PLATE_STYLES.length ? s : 0;
 }
 
-function getPlateTextColor(style) {
-    // Explicit mapping per plate style.
-    if (style === 1) return '#ffd34a'; // Yellow
-    if (style === 2) return '#d3b247'; // Slightly darker yellow
-    return '#111111'; // Plate styles 0,3,4,5 use black
+function showPlateStyle(style, bg, textEl) {
+    const s = clampPlateStyle(style);
+    bg.src = `images/plates/${s}.png`;
+    if (!textEl) return;
+    textEl.style.color = PLATE_STYLES[s].color;
+    textEl.classList.toggle('plate-text-middle', !!PLATE_STYLES[s].middle);
 }
 
 function setPlateTextFit(el, textValue) {
@@ -476,6 +494,7 @@ function applyPlateDesign(slot, designId, bg, textEl) {
     }
     bg.src = design.imageDataUri;
     textEl.classList.add('plate-text-design');
+    textEl.classList.remove('plate-text-middle');
     textEl.style.left = `${design.textXPercent != null ? design.textXPercent : 50}%`;
     textEl.style.top = `${design.textYPercent != null ? design.textYPercent : 60}%`;
     textEl.style.right = 'auto';
@@ -507,14 +526,10 @@ function updatePlateReader(data) {
     const rearDesigned = plateRearBg && plateRearText && data.rearPlateDesign !== undefined
         ? applyPlateDesign('rear', data.rearPlateDesign, plateRearBg, plateRearText) : !!shownDesign.rear;
     if (data.frontPlateStyle !== undefined && plateFrontBg && !frontDesigned) {
-        const frontStyle = clampPlateStyle(data.frontPlateStyle);
-        plateFrontBg.src = `images/plates/${frontStyle}.png`;
-        if (plateFrontText) plateFrontText.style.color = getPlateTextColor(frontStyle);
+        showPlateStyle(data.frontPlateStyle, plateFrontBg, plateFrontText);
     }
     if (data.rearPlateStyle !== undefined && plateRearBg && !rearDesigned) {
-        const rearStyle = clampPlateStyle(data.rearPlateStyle);
-        plateRearBg.src = `images/plates/${rearStyle}.png`;
-        if (plateRearText) plateRearText.style.color = getPlateTextColor(rearStyle);
+        showPlateStyle(data.rearPlateStyle, plateRearBg, plateRearText);
     }
     if (data.frontPlateText !== undefined && plateFrontText && plateTextChanged('front', data.frontPlateText, plateFrontText)) {
         if (frontDesigned) setPlateTextDesign(plateFrontText, data.frontPlateText, plateDesigns[shownDesign.front], plateFrontBg);
