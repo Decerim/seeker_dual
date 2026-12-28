@@ -838,7 +838,6 @@ local function getPlateDisplayData(veh)
 
     local style = GetVehicleNumberPlateTextIndex(veh) or 0
     if style < 0 then style = 0 end
-    if style > 5 then style = style % 6 end
     return plate, style
 end
 

@@ -18,6 +18,7 @@ under the same licence (CC BY-NC-SA 4.0). Changed here:
 - A plate locked by hand is always answered, also when nothing is wrong or it is not on file.
 - An ALPR return is one message instead of two, and replaces the last one for that plate.
 - A key switches the numpad between the radar and a lighting script.
+- The plate reader shows the plates from The Chop Shop (`plate_mod_01` to `plate_mod_07`).
 - Long ALPR messages are no longer cut off after 99 characters.
 
 ---
@@ -449,6 +450,25 @@ resource that does that when they enter a patrol car.
 running, through CDE CAD when its
 `CDE_CAD_API_KEY` convar is set, through ImperialCAD when that resource is running, and
 nowhere otherwise. When none of them is there, the plate reader does not scan for lookups at all.
+
+## Plate styles
+
+The plate reader shows all 13 plate styles of the game. 6 to 12 came with The Chop Shop, so they need
+game build 3095 or newer. A style it does not know is shown as the standard plate.
+
+| Style | Texture | Plate |
+|-------|---------|-------|
+| 6 | `plate_mod_01` | eCola |
+| 7 | `plate_mod_02` | Las Venturas |
+| 8 | `plate_mod_03` | Liberty City |
+| 9 | `plate_mod_04` | LS Car Meet |
+| 10 | `plate_mod_05` | LS Panic |
+| 11 | `plate_mod_06` | LS Pounders |
+| 12 | `plate_mod_07` | Sprunk |
+
+The pictures of 6 to 12 were drawn for this fork and are not the game's own. If your server replaces a
+plate texture, put the same picture over `nui/images/plates/<style>.png` (256 x 128), because the
+reader cannot see the replacement. The colour of the number is in `PLATE_STYLES` in `nui/app.js`.
 
 ## Custom plate designs
 

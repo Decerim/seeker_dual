@@ -4,7 +4,7 @@ game 'gta5'
 name 'seeker_dual'
 description 'SEEKER DUAL DSR Radar'
 author 'lwkjacob'
-version '1.2.0'
+version '1.3.0'
 
 shared_scripts {
     '@ox_lib/init.lua',
@@ -75,6 +75,13 @@ files {
     'nui/images/plates/3.png',
     'nui/images/plates/4.png',
     'nui/images/plates/5.png',
+    'nui/images/plates/6.png',
+    'nui/images/plates/7.png',
+    'nui/images/plates/8.png',
+    'nui/images/plates/9.png',
+    'nui/images/plates/10.png',
+    'nui/images/plates/11.png',
+    'nui/images/plates/12.png',
     'nui/sounds/XmitOn.wav',
     'nui/sounds/XmitOff.wav',
     'nui/sounds/Beep.wav',
