@@ -1090,7 +1090,7 @@ local function acquirePlateLockFromAntenna(which)
         end
         Radar.frontPlateLocked = true
         SendNUIMessage({ _type = 'audio', name = 'beep', vol = Radar.beepVolume or 1.0 })
-        runForcedAlpr(Radar.frontLockedPlate, 'Front Lock')
+        runForcedAlpr(Radar.frontLockedPlate, 'Front Lock', best and best.veh)
         announceLock('plate', 'front', best and best.veh or nil, Radar.frontLockedSpeed, Radar.frontLockedDir)
         return true
     end
@@ -1106,7 +1106,7 @@ local function acquirePlateLockFromAntenna(which)
         end
         Radar.rearPlateLocked = true
         SendNUIMessage({ _type = 'audio', name = 'beep', vol = Radar.beepVolume or 1.0 })
-        runForcedAlpr(Radar.rearLockedPlate, 'Rear Lock')
+        runForcedAlpr(Radar.rearLockedPlate, 'Rear Lock', best and best.veh)
         announceLock('plate', 'rear', best and best.veh or nil, Radar.rearLockedSpeed, Radar.rearLockedDir)
         return true
     end
@@ -2239,6 +2239,23 @@ RegisterCommand('alprlog', function()
     end
 end, false)
 
+--- What the server needs to know about a vehicle besides its plate: whether it is in a class the
+--- scanner leaves out (Config.alpr.skipClasses), its model, and where it was read.
+local function alprSighting(veh, coords, manual)
+    local info = { manual = manual or nil }
+    if veh and DoesEntityExist(veh) then
+        info.model = GetEntityModel(veh)
+        local class = GetVehicleClass(veh)
+        for _, skipped in ipairs(Config.alpr.skipClasses or {}) do
+            if class == skipped then info.skip = true break end
+        end
+    end
+    local street = GetStreetNameFromHashKey((GetStreetNameAtCoord(coords.x, coords.y, coords.z)))
+    local zone = GetLabelText(GetNameOfZone(coords.x, coords.y, coords.z))
+    info.location = zone ~= 'NULL' and ('%s, %s'):format(street, zone) or street
+    return info
+end
+
 --- Locking a plate by hand is a deliberate act — the officer is about to pull the car over on
 --- what comes back — so it goes straight to the CAD instead of reading a result the scanner
 --- may have cached up to Config.alpr.cacheMinutes ago. Forward-declared above; see the plate
@@ -2250,7 +2267,9 @@ end, false)
 --- Config.alpr.lockCooldown keeps re-locking the same car from becoming a way to poll the CAD.
 --- Inside the window the lock still runs, it just reads the cache like any other scan. The
 --- server enforces the same window — this side only saves the round trip.
-runForcedAlpr = function(plate, direction)
+--- The auto lock comes through here too, but it is no officer asking: it skips what the
+--- scanner skips and stays quiet about a clean plate.
+runForcedAlpr = function(plate, direction, veh)
     local alprCfg = Config.alpr
     if not alprCfg or not alprCfg.provider or alprCfg.provider == 'none' or (alprCfg.provider == 'auto' and not GlobalState.seekerAlprActive) then return end
     if not Radar.power or not Radar.plateReaderEnabled then return end
@@ -2274,7 +2293,7 @@ runForcedAlpr = function(plate, direction)
     end
 
     alprScanned[plate] = now
-    TriggerServerEvent('seeker_dual:runAlpr', plate, direction, force)
+    TriggerServerEvent('seeker_dual:runAlpr', plate, direction, force, alprSighting(veh, GetEntityCoords(PlayerPedId()), not autoLockPending))
 end
 
 CreateThread(function()
@@ -2318,7 +2337,7 @@ CreateThread(function()
             local offset = GetOffsetFromEntityGivenWorldCoords(plyVeh, vehPos.x, vehPos.y, vehPos.z)
             local dirV   = offset.y >= 0 and 'Front' or 'Rear'
             local dirH   = offset.x >= 0 and 'Right' or 'Left'
-            TriggerServerEvent('seeker_dual:runAlpr', plate, dirV .. ' ' .. dirH)
+            TriggerServerEvent('seeker_dual:runAlpr', plate, dirV .. ' ' .. dirH, false, alprSighting(veh, vehPos))
 
             ::next::
         end
@@ -2326,6 +2345,19 @@ CreateThread(function()
         ::continue::
     end
 end)
+
+--- One message above the minimap. It goes in as a text entry of its own because a text component
+--- is cut off after 99 characters, which would lose the flags at the end.
+local function alprFeed(entry, lines)
+    AddTextEntry(entry, table.concat(lines, '\n'))
+    BeginTextCommandThefeedPost(entry)
+    EndTextCommandThefeedPostTicker(false, true)
+end
+
+--- Text from a CAD, without the marks the game reads as colours.
+local function plain(text)
+    return (tostring(text):gsub('~', ''))
+end
 
 RegisterNetEvent('seeker_dual:alprResult', function(result)
     if not result then return end
@@ -2347,19 +2379,29 @@ RegisterNetEvent('seeker_dual:alprResult', function(result)
         end
     end
 
-    if result.noRecord then return end
+    if result.noRecord then
+        -- Whoever locked a plate by hand is waiting for an answer.
+        if result.manual then
+            lib.notify({
+                type = result.retry and 'error' or 'info', title = 'ALPR - ' .. (result.plate or '?'),
+                description = result.retry and (result.why or 'The plate could not be run.') or 'No record on file.',
+            })
+        end
+        return
+    end
 
     local regStatus = result.registrationStatus or (result.registration and 'Valid' or 'Invalid')
     local insValid  = result.insurance and (result.insuranceStatus or ''):lower() ~= 'invalid'
-    local regValid  = result.registration and (regStatus:lower() == 'valid' or regStatus:lower() == 'active')
+    local regValid  = result.registration and (result.decided or regStatus:lower() == 'valid' or regStatus:lower() == 'active')
 
     -- Anything the CAD flagged that is not one of the four conditions above — warrants, BOLOs,
     -- a dangerous or missing owner, community-defined flags. The server passes these through
     -- verbatim, so a flag added CAD-side shows up here without a change to this file.
     local extraFlags = type(result.flags) == 'table' and result.flags or {}
 
-    -- Only alert on flagged vehicles
-    if not result.stolen and not result.impounded and insValid and regValid and #extraFlags == 0 then return end
+    -- Only alert on flagged vehicles. A plate locked by hand is answered either way.
+    local flagged = result.stolen or result.impounded or not insValid or not regValid or #extraFlags > 0
+    if not flagged and not result.manual then return end
 
     local parts = {}
     if result.year  then parts[#parts+1] = tostring(result.year)  end
@@ -2368,7 +2410,7 @@ RegisterNetEvent('seeker_dual:alprResult', function(result)
     if result.model then parts[#parts+1] = result.model            end
 
     local isSuspect = result.stolen or result.impounded or result.alertLevel == 'alert'
-    local header = (isSuspect and '~r~' or '~y~') .. 'ALPR - ' .. (result.plate or '?') .. ':~s~'
+    local header = (isSuspect and '~r~' or flagged and '~y~' or '~g~') .. 'ALPR - ' .. (result.plate or '?') .. ':~s~'
 
     local function statusColor(val, status)
         if val == false then return '~r~' .. (status or 'Invalid') .. '~s~' end
@@ -2379,29 +2421,35 @@ RegisterNetEvent('seeker_dual:alprResult', function(result)
     -- Notif 1: direction + plate + vehicle
     local dir = result.direction and ('~c~' .. result.direction .. '~s~') or nil
     local notif1 = { dir and (header .. '  ' .. dir) or header }
-    if #parts > 0 then notif1[#notif1+1] = table.concat(parts, ' ') end
-    BeginTextCommandThefeedPost('STRING')
-    AddTextComponentSubstringPlayerName(table.concat(notif1, '\n'))
-    EndTextCommandThefeedPostTicker(false, true)
+    if #parts > 0 then notif1[#notif1+1] = plain(table.concat(parts, ' ')) end
+    alprFeed('SEEKER_ALPR_VEHICLE', notif1)
 
     -- Notif 2: owner + reg/ins + flags
     local notif2 = {}
     if result.owner and result.owner ~= '' then
-        local owner = result.business and (result.owner .. ' ~c~(Business)~s~') or result.owner
+        local owner = plain(result.owner) .. (result.business and ' ~c~(Business)~s~' or '')
         notif2[#notif2+1] = '~y~Owner:~s~ ' .. owner
     end
-    notif2[#notif2+1] = 'Reg: ' .. statusColor(result.registration, regStatus)
-    notif2[#notif2+1] = 'Ins: ' .. statusColor(result.insurance, result.insuranceStatus or (insValid and 'Valid' or 'Invalid'))
+    if result.unregistered then
+        notif2[#notif2+1] = 'No record on file'
+    else
+        notif2[#notif2+1] = 'Reg: ' .. statusColor(result.registration, regStatus)
+        notif2[#notif2+1] = 'Ins: ' .. statusColor(result.insurance, result.insuranceStatus or (insValid and 'Valid' or 'Invalid'))
+    end
     if result.stolen    then notif2[#notif2+1] = '~r~⚠ STOLEN VEHICLE~s~'       end
     if result.impounded then notif2[#notif2+1] = '~r~⚠ IMPOUNDED VEHICLE~s~'    end
-    if not regValid     then notif2[#notif2+1] = '~r~⚠ EXPIRED REGISTRATION~s~' end
+    if not regValid     then notif2[#notif2+1] = '~r~⚠ ' .. (result.registrationFlag or 'Expired Registration'):upper() .. '~s~' end
     if not insValid     then notif2[#notif2+1] = '~r~⚠ NO INSURANCE~s~'         end
     for _, flag in ipairs(extraFlags) do
-        notif2[#notif2+1] = '~r~⚠ ' .. tostring(flag):upper() .. '~s~'
+        notif2[#notif2+1] = '~r~⚠ ' .. plain(flag):upper() .. '~s~'
     end
-    BeginTextCommandThefeedPost('STRING')
-    AddTextComponentSubstringPlayerName(table.concat(notif2, '\n'))
-    EndTextCommandThefeedPostTicker(false, true)
+    for _, note in ipairs(type(result.notes) == 'table' and result.notes or {}) do
+        notif2[#notif2+1] = '~o~' .. plain(note) .. '~s~'
+    end
+    alprFeed('SEEKER_ALPR_RECORD', notif2)
+
+    -- A clean plate is no hit: no tone, and it stays out of the log.
+    if not flagged then return end
 
     SendNUIMessage({ _type = 'audio', name = 'alpr_hit', vol = Radar.beepVolume or 1.0 })
 
@@ -2409,7 +2457,7 @@ RegisterNetEvent('seeker_dual:alprResult', function(result)
     local flags = {}
     if result.stolen    then flags[#flags+1] = 'STOLEN'   end
     if result.impounded then flags[#flags+1] = 'IMPOUNDED' end
-    if not regValid     then flags[#flags+1] = 'EXPIRED REG' end
+    if not regValid     then flags[#flags+1] = result.registrationFlag and result.registrationFlag:upper() or 'EXPIRED REG' end
     if not insValid     then flags[#flags+1] = 'NO INS'    end
     for _, flag in ipairs(extraFlags) do flags[#flags+1] = tostring(flag):upper() end
     local ms  = GetGameTimer()

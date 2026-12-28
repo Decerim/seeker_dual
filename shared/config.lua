@@ -194,18 +194,25 @@ Config.radarProp = {
 
 Config.alpr = {
     -- Which CAD to run plates through:
-    --   'auto'      CDE CAD when its CDE_CAD_API_KEY convar is set, ImperialCAD when that
-    --               resource is started, otherwise off
+    --   'auto'      raven_mdt when it is started, CDE CAD when its CDE_CAD_API_KEY convar is
+    --               set, ImperialCAD when that resource is started, otherwise off
     --   'none'      off - plates are still read, just never run
+    --   'raven'     raven_mdt (nothing to set up)
     --   'cde'       CDE CAD (setup below)
     --   'imperial'  ImperialCAD (setup below)
     provider = 'auto',
+
+    -- Vehicle classes the scanner leaves out (18 = emergency). A stolen one still alerts, the
+    -- radar still shows its speed, and locking its plate by hand still runs it. With raven_mdt
+    -- single models and plates are added in game, under /mdtadmin.
+    skipClasses = { 18 },
 
     radius       = 25.0,  -- how far around the car plates are read, in metres
     rescanDelay  = 300,   -- seconds before the same plate is read again
     scanInterval = 200,   -- ms between scans
 
-    -- How long a result is reused before asking the CAD again, in minutes. Both
+    -- How long a result is reused before asking the CAD again, in minutes. Not used
+    -- with raven_mdt, which is always asked.
     -- Probably shouldn't change
     cacheMinutes = 60,
 
@@ -221,6 +228,11 @@ Config.alpr = {
     -- Posts every flagged hit to Discord. Leave empty to disable.
     discordWebhook     = '',
     discordWebhookName = 'ALPR System',
+}
+
+-- raven_mdt setup. Only change this if you renamed the resource folder.
+Config.ravenMdt = {
+    resourceName = 'raven_mdt',
 }
 
 -- CDE CAD setup. There is nothing to fill in here — your credentials go in

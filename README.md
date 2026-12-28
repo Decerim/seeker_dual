@@ -8,6 +8,18 @@ deep end on how the radar behaves, read that. This file covers setup and the Fiv
 
 ---
 
+## This fork
+
+A modified version of [lwkjacob/seeker_dual](https://github.com/lwkjacob/seeker_dual) by LWK DEVELOPMENT,
+under the same licence (CC BY-NC-SA 4.0). Changed here:
+
+- Plates run through [raven_mdt](https://github.com/Decerim/raven_mdt).
+- Emergency vehicles are left out of the automatic plate scans, unless they are stolen.
+- A plate locked by hand is always answered, also when nothing is wrong or it is not on file.
+- Long ALPR messages are no longer cut off after 99 characters.
+
+---
+
 ## Installation
 
 Requires [`ox_lib`](https://github.com/overextended/ox_lib).
@@ -200,6 +212,8 @@ Grant the admin permission in `server.cfg`:
 add_ace group.admin seeker_dual.place allow
 ```
 
+Placements are saved in `data/prop_offsets.json`. Keep that file when you update the resource.
+
 ### If the screen is dark at night
 
 The unit's screen is a normal lit material, so what you see is the texture **times the world
@@ -232,7 +246,8 @@ to bring the display back. It always comes back on rejoin.
 ## ALPR
 
 Reads the plates of cars around you and runs them through your CAD automatically — no manual
-plate lock. **Only flagged vehicles raise an alert**; clean plates stay silent.
+plate lock. **Only flagged vehicles raise an alert**; clean plates stay silent
+unless you lock them by hand.
 
 Two GTA notifications per hit (plate, vehicle and direction, then owner, statuses and flags),
 plus an audio cue. ALPR only runs while the plate reader is on (`/togglepr`).
@@ -249,6 +264,24 @@ plus an audio cue. ALPR only runs while the plate reader is on (`/togglepr`).
 
 Custom flags come through as-is, so a flag you add in the CAD shows up in game without touching
 this resource.
+
+### Setup — raven_mdt
+
+Nothing to set up: with `provider = 'auto'` the plate reader uses raven_mdt (0.29.0 or newer) as soon as
+it is started. Set `Config.ravenMdt.resourceName` if you renamed its folder.
+
+- Only officers on duty get answers.
+- Alerts are for stolen vehicles, a BOLO on the plate, an owner with a warrant, registration,
+  insurance, and flags on the vehicle. Flags on the owner are shown with an alert but do not cause one.
+- Answers are not cached, so a vehicle reported stolen alerts the next time it is read.
+- Every read of a vehicle on file goes in its history in the MDT.
+
+### Vehicles that are left out
+
+`Config.alpr.skipClasses` (18, emergency) keeps those vehicles out of the automatic scans. The radar
+still shows their speed, a stolen one still alerts, and locking a plate by hand still runs it.
+With raven_mdt you also pick models and single plates in game, under `/mdtadmin`, and a BOLO on a
+plate alerts too.
 
 ### Setup — CDE CAD
 
@@ -290,7 +323,8 @@ raises the impound flag. Business-owned plates are marked `(Business)`.
 
 ```lua
 Config.alpr = {
-    provider = 'cde',          -- 'none' | 'cde' | 'imperial'
+    provider = 'auto',         -- 'auto' | 'none' | 'raven' | 'cde' | 'imperial'
+    skipClasses = { 18 },      -- vehicle classes left out of the scans
 
     radius       = 25.0,       -- how far around you plates are read, in metres
     rescanDelay  = 300,        -- seconds before the same plate is read again
@@ -342,7 +376,7 @@ Everything lives in `shared/config.lua`, commented in place. The ones worth know
 | `Config.autoSelfTest` | `false` | Re-run the self-test on a timer |
 | `Config.radarProp.enabled` | `true` | `false` removes the dash unit and `/seekerplace` |
 | `Config.radarProp.placeAce` | `seeker_dual.place` | Permission for `/seekerplace` |
-| `Config.alpr.provider` | `'none'` | Which CAD runs plates — see [ALPR](#alpr) |
+| `Config.alpr.provider` | `'auto'` | Which CAD runs plates — see [ALPR](#alpr) |
 
 ---
 
@@ -393,9 +427,10 @@ resource that does that when they enter a patrol car.
 
 ## Plate lookups without setup
 
-`Config.alpr.provider = 'auto'` (the default) runs plates through CDE CAD when its
+`Config.alpr.provider = 'auto'` (the default) runs plates through raven_mdt when that resource is
+running, through CDE CAD when its
 `CDE_CAD_API_KEY` convar is set, through ImperialCAD when that resource is running, and
-nowhere otherwise. When neither is there, the plate reader does not scan for lookups at all.
+nowhere otherwise. When none of them is there, the plate reader does not scan for lookups at all.
 
 ## Custom plate designs
 
