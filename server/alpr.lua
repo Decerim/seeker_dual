@@ -22,11 +22,26 @@
         alertLevel         string   'alert' | 'caution' | 'none' (optional)
         flags              table    extra CAD flags beyond the four above, e.g. warrants,
                                     BOLOs, dangerous person (optional)
+        registrationFlag   string   what to call bad registration, when 'Expired Registration'
+                                    is not it (optional)
+        notes              table    worth showing next to a hit, but no reason for one (optional)
+        decided            boolean  the CAD already left out what must not be scanned, so
+                                    Config.alpr.skipClasses is not applied again (optional)
 
-    done(nil)        — nothing came back; the client is told noRecord and stays quiet.
-    done(nil, true)  — could not ask (rate limited, CAD down). Same silence, but the client
-                       is told to requeue the plate after a short backoff instead of treating
-                       the silence as an all-clear for the whole rescanDelay.
+    done(nil)             — nothing came back; the client is told noRecord and stays quiet.
+    done(nil, true, why)  — could not ask (rate limited, CAD down). Same silence, but the client
+                            is told to requeue the plate after a short backoff instead of treating
+                            the silence as an all-clear for the whole rescanDelay. An officer who
+                            locked the plate by hand is told `why`.
+
+    provider(plate, done, sighting) also gets who read the plate and how:
+
+        src        number   the officer
+        skip       boolean  the vehicle is in one of Config.alpr.skipClasses
+        manual     boolean  the officer locked the plate by hand, so nothing is skipped and
+                            the answer is shown even when there is nothing wrong
+        model      number   model hash, may be nil
+        location   string   street and area, may be nil
 ]]
 
 local ALPR = Config.alpr or {}
@@ -38,11 +53,11 @@ end
 local function buildFlags(r)
     local insValid = r.insurance and (r.insuranceStatus or ''):lower() ~= 'invalid'
     local regStatus = r.registrationStatus or (r.registration and 'Valid' or 'Invalid')
-    local regValid  = r.registration and (regStatus:lower() == 'valid' or regStatus:lower() == 'active')
+    local regValid  = r.registration and (r.decided or regStatus:lower() == 'valid' or regStatus:lower() == 'active')
     local flags = {}
     if r.stolen    then flags[#flags+1] = '🚨 STOLEN VEHICLE'     end
     if r.impounded then flags[#flags+1] = '🔒 IMPOUNDED VEHICLE'   end
-    if not regValid then flags[#flags+1] = '⚠️ EXPIRED REGISTRATION' end
+    if not regValid then flags[#flags+1] = '⚠️ ' .. (r.registrationFlag or 'Expired Registration'):upper() end
     if not insValid then flags[#flags+1] = '⚠️ NO INSURANCE'        end
     for _, extra in ipairs(r.flags or {}) do
         flags[#flags+1] = '⚠️ ' .. extra
@@ -418,6 +433,64 @@ function providers.imperial(plate, done)
     end
 end
 
+--- raven_mdt — the MDT on this server. It knows who is on duty, writes the read into the
+--- vehicle's history, and decides by itself what is left out: the Emergency class, models with
+--- Skip Plate Scans in its car database, and single plates on its list. Stolen vehicles and
+--- plates with a BOLO come back whatever they are.
+local RAVEN_STATUS = { valid = 'Valid', temporary = 'Temporary', expired = 'Expired', suspended = 'Suspended', none = 'None' }
+local RAVEN_REGISTRATION = { suspended = 'Suspended Registration', none = 'Not Registered' }
+
+local function ravenResource()
+    return (Config.ravenMdt and Config.ravenMdt.resourceName) or 'raven_mdt'
+end
+
+function providers.raven(plate, done, sighting)
+    local resource = ravenResource()
+    if GetResourceState(resource) ~= 'started' then return done(nil, true, 'The MDT is not running.') end
+
+    local ok, file = pcall(function()
+        return exports[resource]:ScanPlate(sighting.src, plate, {
+            model = sighting.model, emergency = sighting.skip, manual = sighting.manual, location = sighting.location,
+        })
+    end)
+    if not ok then
+        print(('[seeker_dual] ALPR: raven_mdt ScanPlate export failed: %s'):format(file))
+        return done(nil, true, 'The MDT did not answer.')
+    end
+    if not file then return done(nil, true, 'You must be on duty to run plates.') end
+
+    local flags = {}
+    if file.bolo then
+        flags[#flags+1] = ('%s: %s'):format(file.bolo.number, file.bolo.title)
+        if file.bolo.caution then flags[#flags+1] = 'Caution: ' .. file.bolo.caution end
+    end
+    if file.wanted then flags[#flags+1] = 'Owner Has a Warrant' end
+    for _, flag in ipairs(file.flags or {}) do flags[#flags+1] = flag end
+
+    if not file.found then
+        -- A BOLO can name a plate that is on no file.
+        if not file.bolo then return done(nil) end
+        return done({ decided = true, unregistered = true, registration = true, insurance = true, alertLevel = 'alert', flags = flags })
+    end
+
+    done({
+        decided            = true,
+        owner              = file.owner,
+        model              = file.label,   -- the MDT's name has the year and make in it
+        color              = file.color,
+        stolen             = file.stolen,
+        impounded          = false,
+        registration       = file.registered,
+        registrationStatus = RAVEN_STATUS[file.registration],
+        registrationFlag   = RAVEN_REGISTRATION[file.registration],
+        insurance          = file.insured,
+        insuranceStatus    = RAVEN_STATUS[file.insurance],
+        alertLevel         = file.critical and 'alert' or 'caution',
+        flags              = flags,
+        notes              = file.owner_flags,
+    })
+end
+
 -- ─────────────────────────────────────────────────────────────────────────────────────────
 -- Dispatch
 -- ─────────────────────────────────────────────────────────────────────────────────────────
@@ -457,11 +530,19 @@ end)
 
 --- Copied on the way out so the plate and direction of one sighting never end up stored on
 --- the shared cache entry the next sighting reads.
-local function deliver(src, plate, direction, record)
+---
+--- A vehicle in a skipped class only comes back when it is stolen, or when the officer locked
+--- its plate by hand.
+local function deliver(src, plate, direction, record, sighting)
+    if sighting.skip and not sighting.manual and not record.stolen and not record.decided then
+        return sendResult(src, { plate = plate, direction = direction, noRecord = true })
+    end
+
     local out = {}
     for k, v in pairs(record) do out[k] = v end
     out.plate = plate
     out.direction = direction
+    out.manual = sighting.manual or nil
 
     sendDiscordWebhook(out)
     sendResult(src, out)
@@ -473,11 +554,12 @@ end
 --- for a minute ago. Background scanning keeps using the cache; that staleness is the price of
 --- not hammering the CAD with ambient traffic, and it is only acceptable because this path
 --- exists.
---- provider = 'auto': CDE CAD when its API key convar is set, ImperialCAD when that resource is
---- running, otherwise none. Worked out per lookup, which is two cheap reads, so a CAD resource
+--- provider = 'auto': raven_mdt when that resource is running, CDE CAD when its API key convar is
+--- set, ImperialCAD when that resource is running, otherwise none. Worked out per lookup, which is two cheap reads, so a CAD resource
 --- started after this one is still picked up.
 local function activeProvider()
     if ALPR.provider ~= 'auto' then return providers[ALPR.provider] end
+    if GetResourceState(ravenResource()) == 'started' then return providers.raven end
     if GetConvar('CDE_CAD_API_KEY', '') ~= '' then return providers.cde end
     local imperial = (Config.imperialCad and Config.imperialCad.resourceName) or 'ImperialCAD'
     if GetResourceState(imperial) == 'started' then return providers.imperial end
@@ -494,7 +576,7 @@ CreateThread(function()
     end
 end)
 
-RegisterNetEvent('seeker_dual:runAlpr', function(plate, direction, force)
+RegisterNetEvent('seeker_dual:runAlpr', function(plate, direction, force, info)
     local src = source
 
     local provider = activeProvider()
@@ -504,6 +586,17 @@ RegisterNetEvent('seeker_dual:runAlpr', function(plate, direction, force)
     if plate == '' or plate == '--------' or #plate > 16 then return end
     if type(direction) ~= 'string' or #direction > 32 then direction = '' end
     force = force == true
+    info = type(info) == 'table' and info or {}
+    local sighting = {
+        src      = src,
+        skip     = info.skip == true,
+        manual   = info.manual == true,
+        model    = tonumber(info.model),
+        location = type(info.location) == 'string' and #info.location <= 150 and info.location or nil,
+    }
+    -- raven_mdt answers from the same server, so a stolen report has to count at once and
+    -- there is nothing to save by remembering its answers.
+    local live = provider == providers.raven
 
     -- Enforced here rather than trusting the client's own cooldown: `force` arrives over a net
     -- event, so without this a spoofed one could bypass the cache on every scan pass. Demoting
@@ -530,16 +623,18 @@ RegisterNetEvent('seeker_dual:runAlpr', function(plate, direction, force)
     -- A forced lookup still writes its answer to the cache on the way back, so a lock also
     -- refreshes what the scanner will see next.
     local cached = nil
-    if not force then cached = cacheGet(plate) end
+    if not force and not live then cached = cacheGet(plate) end
     if cached == false then
-        sendResult(src, { plate = plate, direction = direction, noRecord = true })
+        sendResult(src, { plate = plate, direction = direction, noRecord = true, manual = sighting.manual or nil })
         return
     elseif cached then
-        deliver(src, plate, direction, cached)
+        deliver(src, plate, direction, cached, sighting)
         return
     end
 
-    local key = src .. '|' .. plate
+    -- A lock is its own question: the scanner may have asked about the same plate just now, and
+    -- that answer stays quiet when nothing is wrong.
+    local key = src .. '|' .. plate .. (sighting.manual and '|manual' or '')
     if inFlight[key] then return end
 
     local allowed, retryAfter = withinRateLimit(src)
@@ -547,6 +642,7 @@ RegisterNetEvent('seeker_dual:runAlpr', function(plate, direction, force)
         sendResult(src, {
             plate = plate, direction = direction,
             noRecord = true, retry = true, retryAfter = retryAfter,
+            manual = sighting.manual or nil, why = 'Too many plates at once. Try again in a minute.',
         })
         return
     end
@@ -554,7 +650,7 @@ RegisterNetEvent('seeker_dual:runAlpr', function(plate, direction, force)
     inFlight[key] = true
 
     local finished = false
-    local function done(record, retry)
+    local function done(record, retry, why)
         if finished then return end
         finished = true
         inFlight[key] = nil
@@ -563,23 +659,25 @@ RegisterNetEvent('seeker_dual:runAlpr', function(plate, direction, force)
             -- A retry means the CAD never answered, so there is nothing to remember. A plain
             -- miss is an answer — "not in the CAD" — and caching it is what keeps ambient
             -- traffic from generating an HTTP request every rescan window.
-            if not retry then cacheSet(plate, nil) end
+            if not retry and not live then cacheSet(plate, nil) end
 
             sendResult(src, {
                 plate = plate, direction = direction, noRecord = true,
                 retry      = retry or nil,
                 retryAfter = retry and RETRY_BACKOFF_SECONDS or nil,
+                manual     = sighting.manual or nil,
+                why        = why,
             })
             return
         end
 
-        cacheSet(plate, record)
-        deliver(src, plate, direction, record)
+        if not live then cacheSet(plate, record) end
+        deliver(src, plate, direction, record, sighting)
     end
 
     -- Backstop for a provider that never calls back at all: without this the plate would stay
     -- pinned in inFlight for the rest of the session and never be looked up again.
     SetTimeout(30000, function() done(nil, true) end)
 
-    provider(plate, done)
+    provider(plate, done, sighting)
 end)
