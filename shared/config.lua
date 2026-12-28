@@ -11,6 +11,11 @@ Config.keybindLockRear = 'NUMPAD2'      -- lock rear speed
 Config.keybindPlateLockFront = 'NUMPAD7' -- lock front plate
 Config.keybindPlateLockRear = 'NUMPAD1'  -- lock rear plate
 
+-- Switches the numpad between the radar and the emergency lighting script, so one key press
+-- does not do both. While it is on lights the four lock keys above do nothing.
+Config.keybindNumpadToggle = 'DIVIDE'   -- numpad /
+Config.numpadDefault = 'radar'          -- 'radar' or 'lights', until a player switches it
+
 -- ── General ───────────────────────────────────────────────────────────────
 
 Config.speedUnit = 'mph'                -- 'mph' or 'kmh'
