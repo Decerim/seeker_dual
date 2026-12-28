@@ -6,15 +6,15 @@ Config = {}
 Config.defaultKeybind = ''            -- open the remote
 Config.keybindPower = ''                -- power on/off without the remote
 
-Config.keybindLockFront = 'NUMPAD8'     -- lock front speed
-Config.keybindLockRear = 'NUMPAD2'      -- lock rear speed
-Config.keybindPlateLockFront = 'NUMPAD7' -- lock front plate
-Config.keybindPlateLockRear = 'NUMPAD1'  -- lock rear plate
+Config.keybindLockFront = '7'           -- lock front speed
+Config.keybindLockRear = '8'            -- lock rear speed
+Config.keybindPlateLockFront = '9'      -- lock front plate
+Config.keybindPlateLockRear = '0'       -- lock rear plate
 
--- Switches the numpad between the radar and the emergency lighting script, so one key press
--- does not do both. While it is on lights the four lock keys above do nothing.
-Config.keybindNumpadToggle = 'DIVIDE'   -- numpad /
-Config.numpadDefault = 'radar'          -- 'radar' or 'lights', until a player switches it
+-- The inventory's hotbar can use the same keys (see README). While the radar is on, it has them;
+-- this key hands them to the hotbar and back. The choice stays with the car until it is deleted
+-- or garaged, and goes back to the radar each time the radar is powered on.
+Config.keybindKeysToggle = 'DIVIDE'     -- numpad /
 
 -- ── General ───────────────────────────────────────────────────────────────
 

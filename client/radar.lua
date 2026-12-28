@@ -140,6 +140,36 @@ local function syncRadarStateBags()
     end
 end
 
+--- Whether the lock keys belong to the radar or to the inventory's hotbar, which shares them (see
+--- README). The choice lives on the car, so it goes with whoever sits in front and is gone when
+--- the car is. No choice means the radar has them.
+local function areKeysOnHotbar(veh)
+    return veh ~= nil and Entity(veh).state.seekerKeys == 'hotbar'
+end
+
+local function radarHasKeys()
+    return Radar.power == true and Player:CanControlRadar() and not areKeysOnHotbar(Player:GetVehicle())
+end
+
+--- For the inventory, which leaves the shared keys alone while this is true.
+local _lastSyncKeys = nil
+
+local function syncRadarKeys()
+    local mine = radarHasKeys()
+    if mine == _lastSyncKeys then return end
+    _lastSyncKeys = mine
+    LocalPlayer.state:set('seekerHasKeys', mine, false)
+end
+
+local function setKeysOnHotbar(veh, onHotbar)
+    if not veh or areKeysOnHotbar(veh) == onHotbar then return end
+    -- Set here first so the key answers at once; the server then does it for everyone.
+    Entity(veh).state:set('seekerKeys', onHotbar and 'hotbar' or 'radar', false)
+    if NetworkGetEntityIsNetworked(veh) then
+        TriggerServerEvent('seeker_dual:setKeys', NetworkGetNetworkIdFromEntity(veh), onHotbar)
+    end
+end
+
 --- Dot product for 2D vectors
 local function dot2(a, b)
     return a.x * b.x + a.y * b.y
@@ -1399,6 +1429,7 @@ end
 --- Menu: power on does not clear antenna locks (historical behavior).
 local function applyRadarPowerOnFromMenu()
     Radar.power = true
+    setKeysOnHotbar(Player:GetVehicle(), false)
     Radar.displayed = true
     restoreOperatorSetupOnPowerOn()
     saveSettings()
@@ -1733,6 +1764,7 @@ local function applySeekerPowerToggle()
     if not Radar.power then
         clearAllRadarLocks()
         Radar.power = true
+        setKeysOnHotbar(Player:GetVehicle(), false)
         Radar.displayed = true
         restoreOperatorSetupOnPowerOn()
         saveSettings()
@@ -1853,43 +1885,26 @@ RegisterCommand('prmove', function()
     beginPlateReaderPositionAdjust()
 end, false)
 
---- Who the numpad belongs to: 'radar', or 'lights' for the emergency lighting script, which uses
---- the same keys. In 'lights' the lock keys below do nothing. The remote and the auto lock work
---- in both. Remembered per player.
-local KVP_NUMPAD = 'seeker_dual_numpad'
-local numpadToggle = Config.keybindNumpadToggle ~= nil and Config.keybindNumpadToggle ~= ''
-local numpadMode = 'radar'
-if numpadToggle then
-    local saved = GetResourceKvpString(KVP_NUMPAD) or Config.numpadDefault
-    if saved == 'lights' then numpadMode = 'lights' end
-end
-
---- For a lighting script to hold its own keys while the radar has the numpad.
-local function announceNumpadMode()
-    LocalPlayer.state:set('seekerNumpad', numpadMode, false)
-    TriggerEvent('seeker_dual:numpadMode', numpadMode)
-end
-announceNumpadMode()
-
-exports('GetNumpadMode', function() return numpadMode end)
-
-if numpadToggle then
-    RegisterCommand('seeker_dual_numpad', function()
-        if not Player:CanControlRadar() then return end
-        numpadMode = numpadMode == 'radar' and 'lights' or 'radar'
-        SetResourceKvp(KVP_NUMPAD, numpadMode)
-        announceNumpadMode()
+--- Hands the lock keys to the hotbar and back. The remote and the auto lock work either way.
+if Config.keybindKeysToggle and Config.keybindKeysToggle ~= '' then
+    RegisterCommand('seeker_keys', function()
+        if not Player:CanControlRadar() or not Radar.power then return end
+        local veh = Player:GetVehicle()
+        setKeysOnHotbar(veh, not areKeysOnHotbar(veh))
+        syncRadarKeys()
         lib.notify({
-            id = 'seeker_numpad', type = 'info', title = 'Numpad',
-            description = numpadMode == 'radar' and 'Radar Controls' or 'Lighting Controls',
+            id = 'seeker_keys', type = 'info', title = 'Number Keys',
+            description = areKeysOnHotbar(veh) and 'Hotbar' or 'Radar Controls',
         })
     end, false)
-    RegisterKeyMapping('seeker_dual_numpad', 'Switch Numpad: Radar or Lights', 'keyboard', Config.keybindNumpadToggle)
+    RegisterKeyMapping('seeker_keys', 'Switch Number Keys: Radar or Hotbar', 'keyboard', Config.keybindKeysToggle)
 end
 
-RegisterCommand('seeker_dual_lock_front', function()
-    if numpadMode ~= 'radar' then return end
-    if Player:CanControlRadar() and Radar.power and Radar.frontXmit and Radar.frontMode > 0 then
+-- FiveM keeps the first default key a player ever got for a command, so these were renamed when
+-- the defaults moved from the numpad to the number row.
+RegisterCommand('seeker_lock_front', function()
+    if not radarHasKeys() then return end
+    if Radar.frontXmit and Radar.frontMode > 0 then
         if Radar.frontLocked then
             clearFrontAntennaLock()
         else
@@ -1899,12 +1914,12 @@ RegisterCommand('seeker_dual_lock_front', function()
 end, false)
 
 if Config.keybindLockFront and Config.keybindLockFront ~= '' then
-    RegisterKeyMapping('seeker_dual_lock_front', 'Toggle Lock Front Antenna', 'keyboard', Config.keybindLockFront)
+    RegisterKeyMapping('seeker_lock_front', 'Toggle Lock Front Antenna', 'keyboard', Config.keybindLockFront)
 end
 
-RegisterCommand('seeker_dual_lock_rear', function()
-    if numpadMode ~= 'radar' then return end
-    if Player:CanControlRadar() and Radar.power and Radar.rearXmit and Radar.rearMode > 0 then
+RegisterCommand('seeker_lock_rear', function()
+    if not radarHasKeys() then return end
+    if Radar.rearXmit and Radar.rearMode > 0 then
         if Radar.rearLocked then
             clearRearAntennaLock()
         else
@@ -1914,12 +1929,12 @@ RegisterCommand('seeker_dual_lock_rear', function()
 end, false)
 
 if Config.keybindLockRear and Config.keybindLockRear ~= '' then
-    RegisterKeyMapping('seeker_dual_lock_rear', 'Toggle Lock Rear Antenna', 'keyboard', Config.keybindLockRear)
+    RegisterKeyMapping('seeker_lock_rear', 'Toggle Lock Rear Antenna', 'keyboard', Config.keybindLockRear)
 end
 
-RegisterCommand('seeker_dual_plate_lock_front', function()
-    if numpadMode ~= 'radar' then return end
-    if Player:CanControlRadar() and Radar.power and Radar.frontXmit and Radar.frontMode > 0 then
+RegisterCommand('seeker_plate_lock_front', function()
+    if not radarHasKeys() then return end
+    if Radar.frontXmit and Radar.frontMode > 0 then
         if Radar.frontPlateLocked then
             clearFrontPlateLock()
         else
@@ -1929,9 +1944,9 @@ RegisterCommand('seeker_dual_plate_lock_front', function()
     end
 end, false)
 
-RegisterCommand('seeker_dual_plate_lock_rear', function()
-    if numpadMode ~= 'radar' then return end
-    if Player:CanControlRadar() and Radar.power and Radar.rearXmit and Radar.rearMode > 0 then
+RegisterCommand('seeker_plate_lock_rear', function()
+    if not radarHasKeys() then return end
+    if Radar.rearXmit and Radar.rearMode > 0 then
         if Radar.rearPlateLocked then
             clearRearPlateLock()
         else
@@ -1942,11 +1957,11 @@ RegisterCommand('seeker_dual_plate_lock_rear', function()
 end, false)
 
 if Config.keybindPlateLockFront and Config.keybindPlateLockFront ~= '' then
-    RegisterKeyMapping('seeker_dual_plate_lock_front', 'Toggle Lock Front Plate', 'keyboard', Config.keybindPlateLockFront)
+    RegisterKeyMapping('seeker_plate_lock_front', 'Toggle Lock Front Plate', 'keyboard', Config.keybindPlateLockFront)
 end
 
 if Config.keybindPlateLockRear and Config.keybindPlateLockRear ~= '' then
-    RegisterKeyMapping('seeker_dual_plate_lock_rear', 'Toggle Lock Rear Plate', 'keyboard', Config.keybindPlateLockRear)
+    RegisterKeyMapping('seeker_plate_lock_rear', 'Toggle Lock Rear Plate', 'keyboard', Config.keybindPlateLockRear)
 end
 
 --- NUI POST body: table (parsed JSON) or raw string depending on client; normalize to table.
@@ -2149,6 +2164,7 @@ AddEventHandler('onResourceStop', function(resource)
         LocalPlayer.state:set('seekerRadarPower', false, true)
         LocalPlayer.state:set('seekerRadarFrontXmit', false, true)
         LocalPlayer.state:set('seekerRadarRearXmit', false, true)
+        LocalPlayer.state:set('seekerHasKeys', false, false)
     end
 end)
 
@@ -2181,6 +2197,7 @@ CreateThread(function()
 
         sendToNUI()
         syncRadarStateBags()
+        syncRadarKeys()
         -- Doppler pitch/volume need finer time resolution than the 7-seg display; ~30 Hz avoids stepped pitch when speed changes smoothly.
         local tickMs = (Radar.dopplerEnabled and Radar.power) and 33 or 100
         Wait(tickMs)
