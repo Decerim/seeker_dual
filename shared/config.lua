@@ -3,7 +3,7 @@ Config = {}
 -- ── Keybinds ──────────────────────────────────────────────────────────────
 -- Set any of these to '' to disable.
 
-Config.defaultKeybind = 'F5'            -- open the remote
+Config.defaultKeybind = ''            -- open the remote
 Config.keybindPower = ''                -- power on/off without the remote
 
 Config.keybindLockFront = 'NUMPAD8'     -- lock front speed
